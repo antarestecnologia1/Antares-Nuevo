@@ -33,6 +33,29 @@ export {
   vehicleTypeKey
 } from "./vehicles.logic.js";
 
+/* Pestaña «Taller» de Consultar: filtros, resumen y formato de las novedades de mantenimiento. */
+export {
+  WORKSHOP_PERIOD_LABEL,
+  WORKSHOP_PERIOD_ORDER,
+  WORKSHOP_STATUS_LABEL,
+  WORKSHOP_STATUS_ORDER,
+  WORKSHOP_STATUS_TONE,
+  WORKSHOP_TYPE_LABEL,
+  WORKSHOP_TYPE_ORDER,
+  buildWorkshopRows,
+  countWorkshopFacets,
+  formatWorkshopDate,
+  formatWorkshopHours,
+  formatWorkshopMoney,
+  normalizeWorkshopPeriodFilter,
+  normalizeWorkshopPlateFilter,
+  normalizeWorkshopStatusFilter,
+  normalizeWorkshopTypeFilter,
+  summarizeWorkshop,
+  workshopPeriodStart,
+  workshopRowPassesFilters
+} from "./vehicle-workshop.logic.js";
+
 export function normalizeVehicleFleetLayout(raw) {
   return String(raw || "").trim().toLowerCase() === "list" ? "list" : "cards";
 }

@@ -620,6 +620,139 @@ const VEHICLE_EXPORT_COLUMNS = [
   });
 })();
 
+/** Novedades de taller que cumplen los filtros actuales (todas, no solo la ventana dibujada). Lo usa la exportación. */
+let vehiclesWorkshopExportSnapshot = [];
+
+const WORKSHOP_EXPORT_COLUMNS = [
+  { label: "Fecha", get: (r) => r.date },
+  { label: "Placa", get: (r) => r.plate },
+  { label: "Marca / modelo", get: (r) => r.vehicleLabel },
+  { label: "Tipo", get: (r) => r.typeLabel },
+  { label: "Descripción", get: (r) => r.description },
+  { label: "Estado", get: (r) => r.statusLabel },
+  { label: "Costo (COP)", get: (r) => r.cost },
+  { label: "Horas fuera de servicio", get: (r) => r.downtimeHours },
+  { label: "Registrado por", get: (r) => r.registeredBy },
+  { label: "Fecha de registro", get: (r) => window.AntaresDataControls?.fmt?.dateTime?.(r.createdAt) || "" }
+];
+
+(function registerVehiclesWorkshopDataControls() {
+  window.AntaresDataControls?.register({
+    view: "transport-vehicles",
+    id: "workshop",
+    label: ["registro de taller", "registros de taller"],
+    filename: "taller",
+    allowed: () => typeof canDo !== "function" || canDo(undefined, "history", "export"),
+    deniedMessage: "No tiene permiso para exportar los registros de taller.",
+    audit: { module: "vehicles", label: "Taller" },
+    anchor: (root) => root.querySelector(".vwk-table-wrap") || null,
+    itemSelector: ".vwk-table tr[data-workshop-id]",
+    idOf: (el) => String(el.dataset.workshopId || ""),
+    records: () => vehiclesWorkshopExportSnapshot,
+    recordId: (r) => String(r.id || ""),
+    columns: WORKSHOP_EXPORT_COLUMNS
+  });
+})();
+
+/**
+ * Pestaña «Taller» de Camiones › Consultar: resumen, filtros y tabla con las novedades de mantenimiento.
+ * Usa el estilo de KPIs, buscador y píldoras de la pestaña SIMIT (.simit-*) para que ambas se vean iguales.
+ */
+function vehiclesWorkshopPaneHtml({ rows, filtered, visible, facets, summary, filters, filtersOn, canCreate, moreBar }) {
+  const svg = (d) =>
+    `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const ICO = {
+    wrench: svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'),
+    truck: svg('<path d="M3 6h11v9H3z"/><path d="M14 9h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>'),
+    clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    money: svg('<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 12h.01M17.5 12h.01"/>'),
+    search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>')
+  };
+  const hoursText = (n) => `${Number(n || 0).toLocaleString("es-CO", { maximumFractionDigits: 1 })} h`;
+  const kpi = (tone, icon, value, label, hint = "") =>
+    `<article class="simit-kpi simit-kpi--${tone}"><span class="simit-kpi__ico">${icon}</span><div><strong>${escapeHtml(String(value))}</strong><span>${escapeHtml(label)}</span>${hint ? `<em>${escapeHtml(hint)}</em>` : ""}</div></article>`;
+  const kpis = `<div class="simit-kpis vwk-kpis" aria-label="Resumen del taller">
+      ${kpi(summary.open ? "warn" : "ok", ICO.wrench, summary.open, "Novedades abiertas", `${summary.pending} pendiente${summary.pending === 1 ? "" : "s"} · ${summary.progress} en proceso`)}
+      ${kpi(summary.openPlates ? "warn" : "neutral", ICO.truck, summary.openPlates, "Camiones afectados", "con novedades abiertas")}
+      ${kpi("neutral", ICO.clock, hoursText(summary.hours), "Horas fuera de servicio", `${hoursText(summary.recent.hours)} en los últimos 30 días`)}
+      ${kpi("neutral", ICO.money, formatWorkshopMoney(summary.cost), "Costo acumulado", `${formatWorkshopMoney(summary.recent.cost)} en los últimos 30 días`)}
+    </div>`;
+  const pill = (key, label, count) =>
+    `<button type="button" class="simit-pill${filters.status === key ? " is-on" : ""}" data-action="vehicles-workshop-status" data-status="${escapeAttr(key)}" aria-pressed="${filters.status === key ? "true" : "false"}"><span>${escapeHtml(label)}</span><b>${count}</b></button>`;
+  const select = (filter, label, value, options) => {
+    const opts = options
+      .map(([id, text]) => `<option value="${escapeAttr(id)}"${id === value ? " selected" : ""}>${escapeHtml(text)}</option>`)
+      .join("");
+    return `<label class="vehicle-fleet-filter"><span class="muted">${escapeHtml(label)}</span><select data-action="vehicles-workshop-filter" data-filter="${escapeAttr(filter)}" aria-label="${escapeAttr(label)}">${opts}</select></label>`;
+  };
+  const typeOptions = [["all", "Todos los tipos"]];
+  [...WORKSHOP_TYPE_ORDER, "other"].forEach((key) => {
+    const count = facets.type[key] || 0;
+    if (count || key === filters.type) typeOptions.push([key, `${WORKSHOP_TYPE_LABEL[key]} (${count})`]);
+  });
+  const periodOptions = [["all", WORKSHOP_PERIOD_LABEL.all], ...WORKSHOP_PERIOD_ORDER.map((key) => [key, WORKSHOP_PERIOD_LABEL[key]])];
+  const plateOptions = [["all", "Todos los camiones"], ...facets.plates.map(([plate, count]) => [plate, `${plate} (${count})`])];
+  if (filters.plate !== "all" && !facets.plates.some(([plate]) => plate === filters.plate)) {
+    plateOptions.push([filters.plate, `${filters.plate} (0)`]);
+  }
+  const filterBar = `<div class="simit-filters vwk-filters">
+      <label class="simit-search">${ICO.search}<span class="visually-hidden">Buscar en el taller</span>
+        <input type="search" data-action="vehicles-workshop-search" value="${escapeAttr(filters.search)}" placeholder="Buscar placa, tipo o descripción" autocomplete="off" />
+      </label>
+      <div class="simit-pills" role="group" aria-label="Estado de las novedades">
+        ${pill("all", "Todas", rows.length)}${pill("pending", "Pendientes", facets.status.pending)}${pill("progress", "En proceso", facets.status.progress)}${pill("done", "Resueltas", facets.status.done)}
+      </div>
+      ${filtersOn ? `<button type="button" class="simit-clear" data-action="vehicles-workshop-clear">Limpiar filtros</button>` : ""}
+    </div>
+    <div class="vehicle-fleet-selects vwk-selects">
+      ${select("type", "Tipo", filters.type, typeOptions)}
+      ${select("period", "Periodo", filters.period, periodOptions)}
+      ${select("plate", "Camión", filters.plate, plateOptions)}
+    </div>`;
+  const head = `<div class="vwk-head">
+      <p class="vwk-head__note muted">Novedades de mantenimiento registradas en Registrar › Taller.</p>
+      ${canCreate ? `<button type="button" class="btn btn-sm btn-primary" data-action="vehicles-workshop-new">${IC.plus || ""} Registrar novedad</button>` : ""}
+    </div>`;
+  if (!rows.length) {
+    const hint = canCreate
+      ? "Aún no hay novedades de taller. Use «Registrar novedad» para crear la primera."
+      : "Aún no hay novedades de taller registradas.";
+    return `<div class="simit-pane vwk-pane">${head}${emptyState(hint)}</div>`;
+  }
+  if (!filtered.length) {
+    return `<div class="simit-pane vwk-pane">${head}${kpis}${filterBar}${emptyState("Ninguna novedad coincide con la búsqueda o los filtros. Pruebe otras palabras o límpielos.")}</div>`;
+  }
+  const shown = summarizeWorkshop(filtered);
+  const matchLine = filtersOn
+    ? `<p class="simit-match">${filtered.length} de ${rows.length} registros · ${escapeHtml(formatWorkshopMoney(shown.cost))} · ${escapeHtml(hoursText(shown.hours))} fuera de servicio</p>`
+    : "";
+  const tableRows = visible
+    .map((r) => {
+      const plate = r.plate || "—";
+      const hoursLine = r.downtimeHours > 0 ? `${formatWorkshopHours(r.downtimeHours)} fuera de servicio` : formatWorkshopHours(0);
+      const tone = WORKSHOP_STATUS_TONE[r.statusKey] || "neutral";
+      const viewBtn = r.vehicleId
+        ? `<div class="toolbar"><button type="button" class="btn btn-sm btn-outline" data-action="view-vehicle" data-id="${escapeAttr(r.vehicleId)}" title="Ver ficha del camión" aria-label="Ver ficha del camión ${escapeAttr(plate)}">${IC.eye}</button></div>`
+        : `<span class="muted">Camión eliminado</span>`;
+      return `<tr data-workshop-id="${escapeAttr(r.id)}" aria-label="${escapeAttr(`${plate} ${formatWorkshopDate(r.date)}`)}">
+        <td data-label="Camión"><strong class="vehicle-fleet-list-plate">${escapeHtml(plate)}</strong>${r.vehicleLabel ? `<div class="muted vehicle-fleet-list-sub">${escapeHtml(r.vehicleLabel)}</div>` : ""}</td>
+        <td data-label="Fecha"><span class="vwk-cell"><strong>${escapeHtml(formatWorkshopDate(r.date))}</strong>${r.registeredBy ? `<small class="muted" title="Registrado por ${escapeAttr(r.registeredBy)}">${escapeHtml(r.registeredBy)}</small>` : ""}</span></td>
+        <td data-label="Novedad"><div class="vwk-news"><span class="vwk-type vwk-type--${escapeAttr(r.typeKey)}"><i aria-hidden="true"></i>${escapeHtml(r.typeLabel)}</span><span class="vwk-desc">${escapeHtml(r.description || "—")}</span></div></td>
+        <td data-label="Estado"><span class="ag-status ag-status--${escapeAttr(tone)}"><span class="ag-status__dot" aria-hidden="true"></span>${escapeHtml(r.statusLabel)}</span></td>
+        <td data-label="Costo"><span class="vwk-cell"><strong class="vwk-money">${escapeHtml(formatWorkshopMoney(r.cost))}</strong><small class="muted">${escapeHtml(hoursLine)}</small></span></td>
+        <td data-label="Acciones" class="vehicle-fleet-list-actions">${viewBtn}</td>
+      </tr>`;
+    })
+    .join("");
+  const table = `<div class="table-wrap vwk-table-wrap"><table class="vehicle-fleet-table vwk-table">
+    <thead><tr>
+      <th>Camión</th><th>Fecha</th><th>Novedad</th><th>Estado</th><th>Costo / parada</th><th>Acciones</th>
+    </tr></thead>
+    <tbody>${tableRows}</tbody>
+  </table></div>`;
+  return `<div class="simit-pane vwk-pane">${head}${kpis}${filterBar}${matchLine}${table}${moreBar}</div>`;
+}
+
 function vehiclesHtml() {
   const vehicles = read(KEYS.vehicles, []).slice().sort(compareVehiclesByPlate);
   const drivers = read(KEYS.drivers, []);
@@ -633,6 +766,11 @@ function vehiclesHtml() {
   const techFilter = normalizeVehicleFleetComplianceFilter(vehiclesUi.techFilter);
   const equipFilter = normalizeVehicleFleetEquipFilter(vehiclesUi.equipFilter);
   const gpsFilter = normalizeVehicleFleetGpsFilter(vehiclesUi.gpsFilter);
+  const workshopSearchRaw = String(vehiclesUi.workshopSearch ?? "");
+  const workshopStatus = typeof buildWorkshopRows === "function" ? normalizeWorkshopStatusFilter(vehiclesUi.workshopStatus) : "all";
+  const workshopType = typeof buildWorkshopRows === "function" ? normalizeWorkshopTypeFilter(vehiclesUi.workshopType) : "all";
+  const workshopPeriod = typeof buildWorkshopRows === "function" ? normalizeWorkshopPeriodFilter(vehiclesUi.workshopPeriod) : "all";
+  const workshopPlate = typeof buildWorkshopRows === "function" ? normalizeWorkshopPlateFilter(vehiclesUi.workshopPlate) : "all";
   const vehicleRenderWindowSize = Number(window.RENDER_WINDOW_SIZE) || 30;
   const vehicleRenderLimit = Number(state.vehiclesRenderLimit) || vehicleRenderWindowSize;
   let filteredVehicles = vehicles;
@@ -644,10 +782,15 @@ function vehiclesHtml() {
   const canCreateVeh = canCreateVehicle();
   const canFuelLogs = hasPermission(currentUser(), PERMISSIONS.TRANSPORT_HISTORY);
   const canTechnicalLogs = canFuelLogs;
+  const technicalLogs = readVehicleTechnicalLogs();
+  /* Consultar › Taller: lo ve quien puede abrir Historial o Reportería (el servidor solo envía las novedades a ellos). */
+  const canViewWorkshop =
+    typeof buildWorkshopRows === "function" &&
+    (typeof canDo !== "function" || canDo(currentUser(), "history", "view") || canDo(currentUser(), "reports", "view"));
   const vehicleOperateTabs = [];
   if (canCreateVeh) vehicleOperateTabs.push({ id: "create", label: "Registrar vehículo" });
   if (canFuelLogs) vehicleOperateTabs.push({ id: "fuel", label: "Combustible", count: readFuelLogs().length });
-  if (canTechnicalLogs) vehicleOperateTabs.push({ id: "technical", label: "Taller", count: readVehicleTechnicalLogs().length });
+  if (canTechnicalLogs) vehicleOperateTabs.push({ id: "technical", label: "Taller", count: technicalLogs.length });
   let vehicleWorkspace = normalizeVehicleWorkspace(vehiclesUi.workspace);
   let vehicleSection = resolveVehicleSection(vehiclesUi);
   if (vehicleWorkspace === "operate" && !vehicleOperateTabs.length) {
@@ -661,6 +804,7 @@ function vehiclesHtml() {
     }
   }
   if (vehicleWorkspace === "data" && !isVehicleDataSection(vehicleSection)) vehicleSection = "fleet";
+  if (vehicleWorkspace === "data" && vehicleSection === "workshop" && !canViewWorkshop) vehicleSection = "fleet";
   const vehiclesCreateUi = buildVehiclesCreatePanelsState(
     vehicleWorkspace === "operate" ? vehicleSection : "create",
     state.createPanels || {},
@@ -679,7 +823,12 @@ function vehiclesHtml() {
     soatFilter,
     techFilter,
     equipFilter,
-    gpsFilter
+    gpsFilter,
+    workshopSearch: workshopSearchRaw,
+    workshopStatus,
+    workshopType,
+    workshopPeriod,
+    workshopPlate
   };
   const activeTrips = getActiveTrips();
   const activeTripsByVehicleId = new Map();
@@ -869,7 +1018,7 @@ function vehiclesHtml() {
     .join("");
   const todayIsoDate = nowIso().slice(0, 10);
   const fuelLogsCount = readFuelLogs().length;
-  const technicalLogsCount = readVehicleTechnicalLogs().length;
+  const technicalLogsCount = technicalLogs.length;
   const formBody =
     typeof window.AppModules?.vehicles?.vehicleCreateFormBodyHtml === "function"
       ? window.AppModules.vehicles.vehicleCreateFormBodyHtml({
@@ -1025,7 +1174,7 @@ function vehiclesHtml() {
     ...(vehicleOperateTabs.length
       ? [{ id: "operate", label: "Registrar", icon: "plus", hint: "Alta de flota, combustible y taller" }]
       : []),
-    { id: "data", label: "Consultar", icon: "eye", hint: "Flota y disponibilidad" }
+    { id: "data", label: "Consultar", icon: "eye", hint: "Flota, taller y multas" }
   ];
   const vehiclesTabsNav = renderHrWorkspaceTabs({
     module: "transport-vehicles",
@@ -1042,6 +1191,32 @@ function vehiclesHtml() {
   const simitSummary = simitFinesDomain()?.summarizeSimitByPlate?.(vehicles, state.vehiclesSimit?.rows || []);
   const simitPendingCount =
     state.vehiclesSimit?.status === "ready" && simitSummary ? simitSummary.pendingVehicleCount : null;
+  const workshopToday =
+    typeof colombiaTodayIsoDate === "function" ? colombiaTodayIsoDate() : new Date().toISOString().slice(0, 10);
+  const workshopRows = canViewWorkshop ? buildWorkshopRows(technicalLogs, vehicles) : [];
+  const workshopFilters = {
+    search: workshopSearchRaw,
+    status: workshopStatus,
+    type: workshopType,
+    period: workshopPeriod,
+    plate: workshopPlate
+  };
+  const workshopFiltersOn =
+    Boolean(workshopSearchRaw.trim()) ||
+    workshopStatus !== "all" ||
+    workshopType !== "all" ||
+    workshopPeriod !== "all" ||
+    workshopPlate !== "all";
+  const workshopFiltered = workshopRows.filter((row) => workshopRowPassesFilters(row, workshopFilters, workshopToday));
+  vehiclesWorkshopExportSnapshot = workshopFiltered;
+  const workshopVisible = workshopFiltered.slice(0, Number(state.vehiclesWorkshopRenderLimit) || vehicleRenderWindowSize);
+  const workshopMoreBar =
+    typeof renderWindowMoreBar === "function"
+      ? renderWindowMoreBar(workshopFiltered.length, workshopVisible.length, "vehicles-workshop-render-more")
+      : workshopFiltered.length > workshopVisible.length
+        ? `<div class="render-window-more"><button type="button" class="btn btn-outline btn-sm" data-action="vehicles-workshop-render-more">Ver más · mostrando ${workshopVisible.length} de ${workshopFiltered.length}</button></div>`
+        : "";
+  const workshopSummary = canViewWorkshop ? summarizeWorkshop(workshopRows, workshopToday) : null;
   const vehicleDataNav = renderModuleWindowTabs({
     ariaLabel: "Consultas de flota",
     activeId: vehicleSection,
@@ -1049,6 +1224,7 @@ function vehiclesHtml() {
     valueAttr: "section",
     tabs: [
       { id: "fleet", label: "Flota", count: vehicles.length },
+      ...(canViewWorkshop ? [{ id: "workshop", label: "Taller", count: workshopRows.length }] : []),
       { id: "fotomultas", label: "Fotomultas SIMIT", count: simitPendingCount }
     ]
   });
@@ -1088,6 +1264,29 @@ function vehiclesHtml() {
   const fleetDataPane = `<div class="vehicles-data-pane${vehicleSection === "fleet" ? "" : " hidden"}" data-vehicle-data-pane="fleet">
       ${pcardWrap("truck", "Flota de camiones", fleetCardSubtitle, fleetMainBody)}
     </div>`;
+  const workshopCardSubtitle = workshopFiltersOn
+    ? `${workshopFiltered.length} de ${workshopRows.length} registros`
+    : `${workshopRows.length} registro${workshopRows.length === 1 ? "" : "s"} · ${workshopSummary?.open || 0} abierto${workshopSummary?.open === 1 ? "" : "s"}`;
+  const workshopDataPane = canViewWorkshop
+    ? `<div class="vehicles-data-pane${vehicleSection === "workshop" ? "" : " hidden"}" data-vehicle-data-pane="workshop">
+      ${pcardWrap(
+        "activity",
+        "Taller y mantenimiento",
+        workshopCardSubtitle,
+        vehiclesWorkshopPaneHtml({
+          rows: workshopRows,
+          filtered: workshopFiltered,
+          visible: workshopVisible,
+          facets: countWorkshopFacets(workshopRows),
+          summary: workshopSummary,
+          filters: workshopFilters,
+          filtersOn: workshopFiltersOn,
+          canCreate: canTechnicalLogs && vehicles.length > 0,
+          moreBar: workshopMoreBar
+        })
+      )}
+    </div>`
+    : "";
   const simitCardSubtitle =
     state.vehiclesSimit?.status === "ready"
       ? `${simitPendingCount || 0} vehículo${simitPendingCount === 1 ? "" : "s"} con comparendos pendientes`
@@ -1098,7 +1297,7 @@ function vehiclesHtml() {
   const vehicleDataPanel = `<div class="hr-workspace-panel vehicles-workspace-panel${vehicleWorkspace === "data" ? "" : " hidden"}" role="tabpanel" data-vehicle-panel="data">
       <section class="vehicles-data-panel">
         <div class="vehicles-data-toolbar payroll-data-toolbar payroll-data-toolbar--compact">${vehicleDataNav}</div>
-        <div class="vehicles-data-panes">${fleetDataPane}${simitDataPane}</div>
+        <div class="vehicles-data-panes">${fleetDataPane}${workshopDataPane}${simitDataPane}</div>
       </section>
     </div>`;
   return `<section class="vehicles-studio vehicles-shell vehicles-shell--workspace hr-flow-shell" data-hr-workspace="${escapeAttr(vehicleWorkspace)}">${vehiclesWorkspaceHeader}
@@ -1170,41 +1369,48 @@ function vehiclesHtml() {
       });
     });
 
-    nodes.viewRoot.querySelectorAll("[data-action='vehicles-section']").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const section = normalizeVehicleSection(btn.dataset.section);
-        const panelId = vehiclesCreatePanelForSection(section);
-        const ws = isVehicleDataSection(section) ? "data" : "operate";
-        state.vehiclesUi = { ...(state.vehiclesUi || {}), workspace: ws, section };
-        if (ws === "operate" && panelId) {
-          state.createPanels = buildVehiclesCreatePanelsState(section, state.createPanels || {}, { expandActive: false });
-        }
-        persistHrWorkspace("transport-vehicles", ws);
-        switchHrWorkspacePanels({
-          root: nodes.viewRoot,
-          moduleId: "transport-vehicles",
-          workspace: ws,
-          panelAttr: "data-vehicle-panel"
-        });
-        const panelAttr = ws === "data" ? "data-vehicle-data-pane" : "data-vehicle-operate-pane";
-        if (
-          switchModuleTabPanels({
-            root: nodes.viewRoot,
-            action: "vehicles-section",
-            activeValue: section,
-            panelAttr,
-            tabActiveClass: "is-active"
-          })
-        ) {
-          if (ws === "operate" && panelId) {
-            syncVehiclesCreatePanelsInDom(nodes.viewRoot, panelId, { expandActive: false });
-          }
-          if (section === "fotomultas") void ensureVehiclesSimitLoaded();
-          return;
-        }
-        renderPortalView();
-        if (section === "fotomultas") void ensureVehiclesSimitLoaded();
+    /** Cambia de sección sin recargar los datos; el botón «Registrar novedad» del Taller también la usa. */
+    function goToVehiclesSection(rawSection) {
+      const section = normalizeVehicleSection(rawSection);
+      const panelId = vehiclesCreatePanelForSection(section);
+      const ws = isVehicleDataSection(section) ? "data" : "operate";
+      state.vehiclesUi = { ...(state.vehiclesUi || {}), workspace: ws, section };
+      if (ws === "operate" && panelId) {
+        state.createPanels = buildVehiclesCreatePanelsState(section, state.createPanels || {}, { expandActive: false });
+      }
+      persistHrWorkspace("transport-vehicles", ws);
+      switchHrWorkspacePanels({
+        root: nodes.viewRoot,
+        moduleId: "transport-vehicles",
+        workspace: ws,
+        panelAttr: "data-vehicle-panel"
       });
+      const panelAttr = ws === "data" ? "data-vehicle-data-pane" : "data-vehicle-operate-pane";
+      if (
+        switchModuleTabPanels({
+          root: nodes.viewRoot,
+          action: "vehicles-section",
+          activeValue: section,
+          panelAttr,
+          tabActiveClass: "is-active"
+        })
+      ) {
+        if (ws === "operate" && panelId) {
+          syncVehiclesCreatePanelsInDom(nodes.viewRoot, panelId, { expandActive: false });
+        }
+        if (section === "fotomultas") void ensureVehiclesSimitLoaded();
+        return;
+      }
+      renderPortalView();
+      if (section === "fotomultas") void ensureVehiclesSimitLoaded();
+    }
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-section']").forEach((btn) => {
+      btn.addEventListener("click", () => goToVehiclesSection(btn.dataset.section));
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-new']").forEach((btn) => {
+      btn.addEventListener("click", () => goToVehiclesSection("technical"));
     });
 
     nodes.viewRoot.querySelectorAll("[data-action='vehicles-operate-rail-toggle']").forEach((btn) => {
@@ -1289,6 +1495,66 @@ function vehiclesHtml() {
           gpsFilter: "all"
         };
         state.vehiclesRenderLimit = Number(window.RENDER_WINDOW_SIZE) || 30;
+        renderPortalView();
+      });
+    });
+
+    const workshopStep = () => Number(window.RENDER_WINDOW_SIZE) || 30;
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-search']").forEach((input) => {
+      input.addEventListener("input", () => {
+        const el = /** @type {HTMLInputElement} */ (input);
+        const len = String(el.value || "").length;
+        const start = typeof el.selectionStart === "number" ? el.selectionStart : len;
+        const end = typeof el.selectionEnd === "number" ? el.selectionEnd : start;
+        state.vehiclesUi = { ...(state.vehiclesUi || {}), workshopSearch: String(el.value || "") };
+        state.vehiclesWorkshopRenderLimit = workshopStep();
+        state.__vehiclesWorkshopSearchRestore = { start, end };
+        renderPortalView();
+      });
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-status']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.vehiclesUi = { ...(state.vehiclesUi || {}), workshopStatus: normalizeWorkshopStatusFilter(btn.dataset.status) };
+        state.vehiclesWorkshopRenderLimit = workshopStep();
+        renderPortalView();
+      });
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-filter']").forEach((select) => {
+      select.addEventListener("change", () => {
+        const key = String(select.dataset.filter || "");
+        const value = String(select.value || "all");
+        const patch = {};
+        if (key === "type") patch.workshopType = normalizeWorkshopTypeFilter(value);
+        else if (key === "period") patch.workshopPeriod = normalizeWorkshopPeriodFilter(value);
+        else if (key === "plate") patch.workshopPlate = normalizeWorkshopPlateFilter(value);
+        else return;
+        state.vehiclesUi = { ...(state.vehiclesUi || {}), ...patch };
+        state.vehiclesWorkshopRenderLimit = workshopStep();
+        renderPortalView();
+      });
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-clear']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.vehiclesUi = {
+          ...(state.vehiclesUi || {}),
+          workshopSearch: "",
+          workshopStatus: "all",
+          workshopType: "all",
+          workshopPeriod: "all",
+          workshopPlate: "all"
+        };
+        state.vehiclesWorkshopRenderLimit = workshopStep();
+        renderPortalView();
+      });
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-render-more']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.vehiclesWorkshopRenderLimit = (Number(state.vehiclesWorkshopRenderLimit) || workshopStep()) + workshopStep();
         renderPortalView();
       });
     });
@@ -1775,8 +2041,20 @@ function vehiclesHtml() {
         }
         notify(userMessage("technicalLogged"), "success");
         collapseCreatePanel("create-technical-log");
-        state.historyUi = { ...(state.historyUi || defaultHistoryUi()), moduleFilter: "Camiones", actionFilter: "create" };
-        setView("history");
+        /* Se queda en Camiones: Consultar › Taller sin filtros, para ver de inmediato lo que acaba de registrar. */
+        state.vehiclesUi = {
+          ...(state.vehiclesUi || {}),
+          workspace: "data",
+          section: "workshop",
+          workshopSearch: "",
+          workshopStatus: "all",
+          workshopType: "all",
+          workshopPeriod: "all",
+          workshopPlate: "all"
+        };
+        state.vehiclesWorkshopRenderLimit = Number(window.RENDER_WINDOW_SIZE) || 30;
+        persistHrWorkspace("transport-vehicles", "data");
+        renderPortalView();
       });
     }
 
@@ -1843,6 +2121,24 @@ function vehiclesHtml() {
           const n = String(inp.value || "").length;
           const s = Math.max(0, Math.min(simitSearchRestore.start, n));
           const e = Math.max(0, Math.min(simitSearchRestore.end ?? simitSearchRestore.start, n));
+          inp.setSelectionRange(s, e);
+        }
+      });
+    }
+
+    const workshopSearchRestore = state.__vehiclesWorkshopSearchRestore;
+    if (workshopSearchRestore && typeof workshopSearchRestore.start === "number") {
+      delete state.__vehiclesWorkshopSearchRestore;
+      queueMicrotask(() => {
+        const root = nodes.viewRoot;
+        if (!root || String(state.currentView || "") !== "transport-vehicles") return;
+        const inp = root.querySelector("[data-action='vehicles-workshop-search']");
+        if (!inp || typeof inp.focus !== "function") return;
+        inp.focus();
+        if (typeof inp.setSelectionRange === "function") {
+          const n = String(inp.value || "").length;
+          const s = Math.max(0, Math.min(workshopSearchRestore.start, n));
+          const e = Math.max(0, Math.min(workshopSearchRestore.end ?? workshopSearchRestore.start, n));
           inp.setSelectionRange(s, e);
         }
       });

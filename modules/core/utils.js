@@ -67,8 +67,8 @@ const PAYROLL_DATA_SECTIONS = new Set(["employees", "absences", "runs", "driverP
 const PAYROLL_OPERATE_SECTIONS = new Set(["employee", "payroll", "driverPay", "settlement", "absence"]);
 const HIRING_OPERATE_SECTIONS = new Set(["position", "vacancy", "candidate", "interview", "contract"]);
 const HIRING_DATA_SECTIONS = new Set(["candidates", "vacancies", "interviews", "contracts", "positions"]);
-const VEHICLE_SECTIONS = new Set(["fleet", "fotomultas", "create", "fuel", "technical"]);
-const VEHICLE_DATA_SECTIONS = new Set(["fleet", "fotomultas"]);
+const VEHICLE_SECTIONS = new Set(["fleet", "fotomultas", "workshop", "create", "fuel", "technical"]);
+const VEHICLE_DATA_SECTIONS = new Set(["fleet", "fotomultas", "workshop"]);
 const VEHICLE_WORKSPACES = new Set(["operate", "data"]);
 const TRANSPORT_TRIPS_SECTIONS = new Set(["trips", "routes"]);
 const TRANSPORT_TRIPS_WORKSPACES = new Set(["operate", "data"]);
@@ -204,7 +204,7 @@ export function normalizeVehicleWorkspace(value) {
   return VEHICLE_WORKSPACES.has(v) ? v : "data";
 }
 
-/** Resuelve la subsección Flota | Alta | Combustible | Taller, incluyendo estado legacy. */
+/** Resuelve la subsección (Consultar: Flota | Fotomultas | Taller; Registrar: Alta | Combustible | Taller), incluyendo estado legacy. */
 export function resolveVehicleSection(ui) {
   const raw = ui && typeof ui === "object" ? ui : {};
   const legacy = String(raw.workspace || "");

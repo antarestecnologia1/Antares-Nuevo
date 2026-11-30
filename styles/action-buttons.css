@@ -691,4 +691,66 @@
   .ag-pass__who > .ag-status {
     margin-top: 0.4rem !important;
   }
+
+  /* ── Parche 2026-11-30 · botones siempre visibles (inicio) ──────────────────
+     Causa: los pies de modal heredados (styles.css) fijan -webkit-text-fill-color: #fff
+     y una sombra de texto en cualquier `.btn` hijo directo de
+     `.module-panel-actions__group--primary`. Esa propiedad gana a `color`, así que la
+     etiqueta de «Cerrar» (contorno) salía blanca sobre fondo claro (1.05:1) mientras el
+     ícono, que sí usa `color`, se veía. Además, en el tema oscuro las reglas de hover
+     claras (5 :not) ganaban en especificidad a las oscuras y dejaban fondo claro + texto blanco. */
+
+  /* 1) El texto del botón se pinta SIEMPRE con su propio color. */
+  .ab.ab,
+  .ab.ab :is(.ab__label, .module-panel-btn__label, .module-panel-btn__inner) {
+    -webkit-text-fill-color: currentColor !important;
+    text-shadow: none !important;
+  }
+  .ab.ab :is(.module-panel-btn__label, .module-panel-btn__inner) {
+    color: inherit !important;
+  }
+
+  /* 2) Tema oscuro · hover y presionado: se repite la cadena completa de :not para ganar a las claras. */
+  body[data-theme="dark"] .ab.ab--outline:is(:hover, .is-hover):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading),
+  body[data-theme="dark"] .ab.ab--ghost:is(:hover, .is-hover):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading),
+  body[data-theme="dark"] .ab.ab--soft:is(:hover, .is-hover):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading) {
+    --ab-bg: rgba(var(--ab-rgb), 0.28);
+    --ab-fg: #fff;
+    --ab-bd: rgba(var(--ab-rgb), 0.85);
+    --ab-sh: none;
+  }
+  body[data-theme="dark"] .ab.ab--ghost:is(:hover, .is-hover):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading) {
+    --ab-bd: transparent;
+  }
+  body[data-theme="dark"] .ab.ab--outline:is(:active, .is-pressed):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading),
+  body[data-theme="dark"] .ab.ab--ghost:is(:active, .is-pressed):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading),
+  body[data-theme="dark"] .ab.ab--soft:is(:active, .is-pressed):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading) {
+    --ab-bg: rgba(var(--ab-rgb), 0.42);
+    --ab-fg: #fff;
+  }
+
+  /* 3) Aviso (ámbar): contorno, fantasma y suave leen con el tono oscuro (ámbar sobre blanco = 1.7:1),
+        también al presionar y deshabilitado. */
+  .ab.ab--aviso:is(.ab--outline, .ab--ghost),
+  .ab.ab.ab--aviso:is(.ab--outline, .ab--ghost, .ab--soft):is(:active, .is-pressed):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading) {
+    --ab-fg: var(--ab-ink);
+  }
+  .ab.ab--aviso:is(:disabled, [aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading) {
+    --ab-fg: color-mix(in srgb, var(--ab-ink) 62%, #fff);
+  }
+  body[data-theme="dark"] .ab.ab.ab--aviso:is(.ab--outline, .ab--ghost, .ab--soft):is(:active, .is-pressed):not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not(.is-busy):not(.is-loading) {
+    --ab-fg: #fff;
+  }
+
+  /* 4) Eliminar suave: rojo sobre rosa pálido daba 4.31:1; usa el tono profundo (en oscuro manda --ab-fg-dark). */
+  .ab.ab--eliminar.ab--soft {
+    --ab-fg: var(--ab-ca);
+  }
+
+  /* 5) Modal de detalle sin cabecera visible: no dibujar la raya corta bajo la «×». */
+  .modal-info-layout--headless .modal-head--sr-only {
+    border-bottom: 0 !important;
+  }
+  /* ── Parche 2026-11-30 · botones siempre visibles (fin) ───────────────────── */
+
 }
