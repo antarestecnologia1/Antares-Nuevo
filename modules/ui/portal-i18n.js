@@ -225,6 +225,8 @@
     [/^Viaje (.+) reasignado: (.+)\.$/, function (m, n, c) { return "Trip " + n + " reassigned: " + c.replace(/camión/g, "truck").replace(/conductor/g, "driver") + "."; }],
     [/^Ruta (.+) a (.+)$/, "Route $1 to $2"],
     [/^Principales clientes \((.+)\)$/i, function (m, p) { return "Top clients (" + t(p) + ")"; }],
+    [/^(\d+) viajes? sin ubicación en el mapa porque no se reconoce la ciudad\.$/i, function (m, n) { return n + (n === "1" ? " trip" : " trips") + " not shown on the map because the city is not recognized."; }],
+    [/^Ver los (\d+) viajes en la tabla$/i, "View all $1 trips in the table"],
     [/^(\d+) viajes? sin ciudad reconocida no se dibuja\.$/i, function (m, n) { return n + (n === "1" ? " trip" : " trips") + " without a recognized city " + (n === "1" ? "is" : "are") + " not drawn."; }],
     [/^(\d+) d$/i, "$1 d"],
     [/^Meta (\d+) ?%$/i, "Target $1 %"],

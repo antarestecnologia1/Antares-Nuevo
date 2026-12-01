@@ -14,7 +14,7 @@
 
   /* ───────────────────────── estado de la pantalla ───────────────────────── */
 
-  const ui = { period: "7d", boardFilter: "all", boardQuery: "", expiryTab: "all", mapSel: "" };
+  const ui = { period: "7d", boardFilter: "all", boardQuery: "", expiryTab: "all", mapSel: "", mapFull: false };
   let charts = [];
   let refreshTimer = null;
   let lastModel = null;
@@ -411,35 +411,51 @@
   /* ───────────────────────── mapa de rutas ───────────────────────── */
 
   const MAP_STATE_LABEL = { late: "Retrasado", route: "En ruta", plan: "Programado" };
+  const MAP_STATE_ORDER = { late: 0, route: 1, plan: 2 };
+
+  /** Todos los viajes de la tarjeta: primero los que se dibujan y, dentro de cada estado, los que no tienen ubicación. */
+  function mapItems(mp) {
+    return [...(mp.routes || []), ...(mp.unplaced || [])].sort((a, b) => MAP_STATE_ORDER[a.state] - MAP_STATE_ORDER[b.state]);
+  }
 
   function mapSelected(mp) {
-    return mp.routes.find((r) => String(r.id) === String(ui.mapSel)) || mp.routes[0] || null;
+    const items = mapItems(mp);
+    return items.find((r) => String(r.id) === String(ui.mapSel)) || items[0] || null;
   }
 
   function buildMap(m) {
     if (!m.map || !m.map.shape) return "";
     const mp = m.map;
     const sh = mp.shape;
+    const items = mapItems(mp);
     const sel = mapSelected(mp);
     const selId = sel ? String(sel.id) : "";
+    /* Si los viajes caben en una zona pequeña, el mapa se acerca a ella; «Ver todo el país» vuelve a la vista completa. */
+    const zoomed = Boolean(mp.fit) && !ui.mapFull;
+    const view = zoomed ? mp.fit.view : mp.view || { x: 0, y: 0, w: sh.width, h: sh.height, z: 1 };
+    const labels = zoomed ? mp.fit.cities : mp.cities;
+    const geo = (r) => (zoomed ? r.fit : r);
+    const landAttrs = zoomed
+      ? ` transform="scale(${view.z}) translate(${-view.x} ${-view.y})" style="stroke-width:${Math.round(100 / view.z) / 100}"`
+      : "";
 
-    const cities = mp.cities
+    const cities = labels
       .map(
-        (c) => {
-          const west = c.x < 125;
-          return `<g class="dt-city${c.endpoint ? " dt-city--on" : ""}"><circle cx="${c.x}" cy="${c.y}" r="${c.endpoint ? 3 : 2.2}"/><text x="${west ? c.x - 6 : c.x + 6}" y="${c.y + 3.5}" text-anchor="${west ? "end" : "start"}">${esc(c.label)}</text></g>`;
-        }
+        (c) =>
+          `<g class="dt-city${c.endpoint ? " dt-city--on" : ""}"><circle cx="${c.x}" cy="${c.y}" r="${c.endpoint ? 3 : 2.2}"/><text x="${c.tx}" y="${c.ty}" text-anchor="${c.anchor}">${esc(c.label)}</text></g>`
       )
       .join("");
     const lines = mp.routes
-      .filter((r) => r.path)
-      .map((r) => `<path class="dt-route dt-route--${r.state}${String(r.id) === selId ? " is-sel" : ""}" d="${r.path}"/>`)
+      .filter((r) => geo(r)?.path)
+      .map((r) => `<path class="dt-route dt-route--${r.state}${String(r.id) === selId ? " is-sel" : ""}" d="${geo(r).path}"/>`)
       .join("");
     const dots = mp.routes
+      .filter((r) => geo(r))
       .map((r) => {
         const on = String(r.id) === selId;
+        const g = geo(r);
         const label = `${r.number} · ${r.client} · Ruta ${r.originLabel} a ${r.destinationLabel} · ${MAP_STATE_LABEL[r.state]}${r.plate ? ` · ${r.plate}` : ""}`;
-        return `<g class="dt-mk dt-mk--${r.state}${on ? " is-sel" : ""}" data-action="dash-map-pick" data-id="${attr(r.id)}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${attr(label)}" transform="translate(${r.pos.x} ${r.pos.y})">
+        return `<g class="dt-mk dt-mk--${r.state}${on ? " is-sel" : ""}" data-action="dash-map-pick" data-id="${attr(r.id)}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${attr(label)}" transform="translate(${g.pos.x} ${g.pos.y})">
           <title>${esc(label)}</title>
           <circle class="dt-mk__hit" r="14"/>
           ${on ? `<circle class="dt-mk__halo" r="11"/>` : ""}
@@ -456,52 +472,65 @@
       .map((l) => `<li><i class="dt-mapkey dt-mapkey--${l.id}" aria-hidden="true"></i>${esc(l.label)} <strong>${nf(mp.counts[l.id])}</strong></li>`)
       .join("");
 
-    const list = mp.routes.length
-      ? `<ol class="dt-map__list">${mp.routes
+    const list = items.length
+      ? `<ol class="dt-map__list">${items
           .slice(0, 6)
           .map((r) => {
             const on = String(r.id) === selId;
-            const prog = r.state === "plan" || r.progress == null
-              ? ""
-              : `<span class="dt-prog${r.state === "late" ? " dt-prog--late" : ""}" role="img" aria-label="Avance por tiempo: ${r.progress} %"><i style="width:${r.progress}%"></i></span>`;
-            return `<li><button type="button" class="dt-map__row${on ? " is-sel" : ""}" data-action="dash-map-pick" data-id="${attr(r.id)}" aria-pressed="${on}">
+            const placed = Boolean(r.origin);
+            const prog =
+              !placed || r.state === "plan" || r.progress == null
+                ? ""
+                : `<span class="dt-prog${r.state === "late" ? " dt-prog--late" : ""}" role="img" aria-label="Avance por tiempo: ${r.progress} %"><i style="width:${r.progress}%"></i></span>`;
+            const warn = placed ? "" : `<span class="dt-map__warn">Ciudad sin ubicación en el mapa</span>`;
+            return `<li><button type="button" class="dt-map__row${on ? " is-sel" : ""}${placed ? "" : " is-unplaced"}" data-action="dash-map-pick" data-id="${attr(r.id)}" aria-pressed="${on}">
               <span class="dt-mapkey dt-mapkey--${r.state}" aria-hidden="true"></span>
               <span class="dt-map__rowtxt">
                 <strong>${esc(r.originLabel)} → ${esc(r.destinationLabel)}</strong>
                 <span>${esc(r.plate || "Sin placa")} · ${esc(r.client)}</span>
-                ${prog}
+                ${warn}${prog}
               </span>
               <span class="dt-map__eta">${esc(r.state === "late" ? `+${minutesLabel(r.lateMin)}` : r.etaLabel)}</span>
             </button></li>`;
           })
-          .join("")}</ol>`
-      : emptyState(
-          mp.missing
-            ? "Los viajes de hoy no tienen ciudades reconocidas para dibujar la ruta."
-            : "No hay viajes en ruta ni programados para dibujar en el mapa."
-        );
+          .join("")}</ol>${
+          items.length > 6
+            ? `<button type="button" class="dt-link dt-map__more" data-action="dash-scroll" data-target="dt-board">Ver los ${nf(items.length)} viajes en la tabla<span aria-hidden="true"> →</span></button>`
+            : ""
+        }`
+      : emptyState("No hay viajes en ruta ni programados para dibujar en el mapa.");
 
     const detail = sel
       ? `<div class="dt-map__sel"><span class="dt-map__sellabel">${esc(sel.number)} · ${esc(MAP_STATE_LABEL[sel.state])}</span>
           <button type="button" class="dt-link" data-action="detail" data-id="${attr(sel.id)}">Ver detalle<span aria-hidden="true"> →</span></button></div>`
       : "";
 
+    /* Mini‑mapa de ubicación: al acercar, muestra en qué parte del país está la zona que se está viendo. */
+    const mini = zoomed
+      ? `<svg class="dt-map__mini" viewBox="0 0 ${sh.width} ${sh.height}" aria-hidden="true" focusable="false"><path class="dt-map__mini-land" d="${sh.outline}"/><rect class="dt-map__mini-view" x="${view.x}" y="${view.y}" width="${view.w}" height="${view.h}"/></svg>`
+      : "";
+    const zoomBtn = mp.fit
+      ? `<button type="button" class="dt-map__zoom" data-action="dash-map-zoom">${ui.mapFull ? "Ajustar a los viajes" : "Ver todo el país"}</button>`
+      : "";
+    const missingNote = mp.missing ? ` ${plural(mp.missing, "viaje", "viajes")} sin ubicación en el mapa porque no se reconoce la ciudad.` : "";
+
     return `<section class="dt-card dt-map" id="dt-map" data-testid="dt-map" aria-labelledby="dt-map-title">
-      ${cardHead("Mapa de rutas", "Viajes en ruta y programados de hoy", "", "dt-map-title", "map")}
+      ${cardHead("Mapa de rutas", "Viajes en ruta y programados de hoy", zoomBtn, "dt-map-title", "map")}
       <div class="dt-map__body">
         <div class="dt-map__stage">
-          <svg class="dt-map__svg" viewBox="0 0 ${sh.width} ${sh.height}" role="group" aria-label="Mapa de Colombia con las rutas de los viajes de hoy" focusable="false">
-            <path class="dt-map__land" d="${sh.outline}"/>
+          <svg class="dt-map__svg${zoomed ? " dt-map__svg--zoom" : ""}" viewBox="0 0 ${sh.width} ${sh.height}" role="group" aria-label="${zoomed ? "Mapa acercado a la zona de los viajes de hoy" : "Mapa de Colombia con las rutas de los viajes de hoy"}" focusable="false">
+            <path class="dt-map__land" d="${sh.outline}"${landAttrs}/>
             ${lines}
             ${cities}
             ${dots}
           </svg>
+          ${mini}
         </div>
         <div class="dt-map__panel">
           <ul class="dt-legend dt-legend--inline">${legend}</ul>
           ${list}
           ${detail}
-          <p class="dt-note">Posición estimada por tiempo entre la recogida y la entrega, no por GPS.${mp.missing ? ` ${plural(mp.missing, "viaje", "viajes")} sin ciudad reconocida no se dibuja.` : ""}</p>
+          <p class="dt-note">Posición estimada por tiempo entre la recogida y la entrega, no por GPS.${missingNote}</p>
         </div>
       </div>
     </section>`;
@@ -1250,8 +1279,14 @@
         if (target) setView(target);
       } else if (action === "dash-map-pick") {
         ui.mapSel = String(btn.dataset.id || "");
+        const fromList = btn.classList.contains("dt-map__row");
         const next = replaceSection(root, "#dt-map", buildMap(lastModel));
-        next?.querySelector(`.dt-mk[data-id="${CSS.escape(ui.mapSel)}"]`)?.focus({ preventScroll: true });
+        const focusSel = fromList ? ".dt-map__row" : ".dt-mk";
+        next?.querySelector(`${focusSel}[data-id="${CSS.escape(ui.mapSel)}"]`)?.focus({ preventScroll: true });
+      } else if (action === "dash-map-zoom") {
+        ui.mapFull = !ui.mapFull;
+        const next = replaceSection(root, "#dt-map", buildMap(lastModel));
+        next?.querySelector('[data-action="dash-map-zoom"]')?.focus({ preventScroll: true });
       } else if (action === "dash-scroll") {
         root.querySelector(`#${btn.dataset.target || ""}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
       } else if (action === "dash-refresh") {

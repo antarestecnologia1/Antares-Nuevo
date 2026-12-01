@@ -1580,6 +1580,7 @@ button.dt-pulse__tile:hover {
 }
 
 .dt-map__stage {
+  position: relative;
   display: grid;
   place-items: center;
   padding: 0.25rem;
@@ -1587,11 +1588,66 @@ button.dt-pulse__tile:hover {
   background: var(--dt-sea);
 }
 
+/* Con el prefijo del módulo para ganarle a «.dashboard-studio.dt-root button { font: inherit }». */
+.dashboard-studio.dt-root .dt-map__zoom {
+  flex: none;
+  min-height: 1.9rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--dt-line-2);
+  border-radius: 999px;
+  background: var(--dt-surface);
+  color: var(--dt-ink-2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.dashboard-studio.dt-root .dt-map__zoom:hover {
+  border-color: var(--dt-brand);
+  background: var(--dt-brand-soft);
+  color: var(--dt-brand-ink);
+}
+
 .dt-map__svg {
   display: block;
   width: 100%;
   max-height: 34rem;
   overflow: visible;
+}
+
+/* Vista acercada: la silueta del país se agranda y no debe asomar fuera del recuadro. */
+.dt-map__svg.dt-map__svg--zoom {
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+/* Mini‑mapa de ubicación (esquina inferior): el recuadro marca la zona que se está viendo. */
+.dt-map__mini {
+  position: absolute;
+  left: 0.6rem;
+  bottom: 0.6rem;
+  width: 3.6rem;
+  height: auto;
+  padding: 0.3rem;
+  border: 1px solid var(--dt-line-2);
+  border-radius: 8px;
+  background: var(--dt-surface);
+  pointer-events: none;
+}
+
+.dt-map__mini-land {
+  fill: var(--dt-land);
+  stroke: var(--dt-land-line);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.dt-map__mini-view {
+  fill: none;
+  stroke: var(--dt-brand);
+  stroke-width: 9;
 }
 
 .dt-map__land {
@@ -1783,6 +1839,21 @@ button.dt-pulse__tile:hover {
 .dt-map__rowtxt .dt-prog {
   width: 100%;
   margin-top: 0.3rem;
+}
+
+.dt-map__row.is-unplaced .dt-mapkey {
+  opacity: 0.6;
+}
+
+.dt-map__rowtxt > span.dt-map__warn {
+  overflow: visible;
+  white-space: normal;
+  color: var(--dt-warn);
+  font-weight: 600;
+}
+
+.dt-map__more {
+  align-self: flex-start;
 }
 
 .dt-map__eta {

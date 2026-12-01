@@ -244,8 +244,11 @@ check("mapa de rutas: ciudades, curvas y posición estimada", () => {
     { id: "4", number: "S4", origin: "Cali", destination: "Atlantis", bucket: "route", client: "D" },
     { id: "5", number: "S5", origin: "Cali", destination: "Pasto", bucket: "assign", client: "E" }
   ]);
-  assert.deepEqual(map.counts, { route: 1, late: 1, plan: 1 });
-  assert.equal(map.missing, 1, "una ciudad desconocida no se dibuja pero se cuenta");
+  assert.deepEqual(map.counts, { route: 2, late: 1, plan: 1 }, "un viaje con ciudad desconocida también cuenta en su estado");
+  assert.equal(map.missing, 1, "una ciudad desconocida no se dibuja pero se avisa");
+  assert.equal(map.unplaced.length, 1);
+  assert.equal(map.unplaced[0].number, "S4", "el viaje sin ubicación sigue en la lista de la tarjeta");
+  assert.equal(map.unplaced[0].destinationLabel, "Atlantis", "sin ubicación se muestra el texto original");
   assert.equal(map.routes.length, 3);
   assert.equal(map.routes[0].state, "late", "los retrasados van primero");
   const late = map.routes[0];

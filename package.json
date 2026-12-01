@@ -31,7 +31,7 @@
     "test:company-docs-perms": "node qa/company-documents-folder-perms.test.mjs && node qa/company-documents-metadata.test.mjs",
     "test:hiring-ui": "node qa/hiring-selection-ui.test.mjs",
     "test:hr-absences": "node qa/hr-absences-novedades.test.mjs",
-    "test:dashboard": "node qa/dashboard-metrics.test.mjs",
+    "test:dashboard": "node qa/dashboard-metrics.test.mjs && node qa/dashboard-map.test.mjs",
     "test:action-buttons": "node qa/action-buttons.test.mjs",
     "test:card-names": "node qa/card-names.test.mjs",
     "test:unified-cards": "node qa/unified-cards.test.mjs",
