@@ -25,6 +25,7 @@ import { NotificationPreferencesDto } from "./dto/notification-preferences.dto";
 import { TransportScheduleBusyDto } from "./dto/transport-schedule-busy.dto";
 import { CreateFleetFuelLogDto } from "./dto/create-fleet-fuel-log.dto";
 import { CreateFleetMaintenanceLogDto } from "./dto/create-fleet-maintenance-log.dto";
+import { DeleteFleetMaintenanceLogDto } from "./dto/delete-fleet-maintenance-log.dto";
 import { DeleteLaborSystemParametersDto } from "./dto/delete-labor-system-parameters.dto";
 import { UpsertLaborSystemParametersDto } from "./dto/upsert-labor-system-parameters.dto";
 import { AppendPortalAuditEventsDto } from "./dto/portal-audit-events.dto";
@@ -249,6 +250,12 @@ export class PortalController {
   @Post("fleet/maintenance-logs")
   createFleetMaintenanceLog(@Req() req: { user: ReqUser }, @Body() dto: CreateFleetMaintenanceLogDto) {
     return this.portal.createFleetMaintenanceLog(req.user.userId, req.user.role, dto);
+  }
+
+  /** Historial flota: baja de una novedad de taller en registros_mantenimiento_vehiculo (PostgreSQL). */
+  @Post("fleet/maintenance-logs/delete")
+  deleteFleetMaintenanceLog(@Req() req: { user: ReqUser }, @Body() dto: DeleteFleetMaintenanceLogDto) {
+    return this.portal.deleteFleetMaintenanceLog(req.user.userId, req.user.role, dto.id);
   }
 
   /**

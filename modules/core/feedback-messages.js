@@ -212,6 +212,7 @@
     fuelInvalidAmounts: "Litros y costo total deben ser valores válidos.",
     fuelLogged: "Registro de combustible guardado correctamente.",
     technicalLogged: "Registro técnico guardado correctamente.",
+    technicalDeleted: "Novedad de taller eliminada correctamente.",
     standbySaved: "Standby registrado correctamente.",
     standbyInvoiceReady: "Factura lista para revisión.",
     payrollSaved: "Liquidación guardada correctamente.",

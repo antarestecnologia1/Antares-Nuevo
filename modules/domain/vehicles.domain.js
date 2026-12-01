@@ -47,12 +47,15 @@ export {
   formatWorkshopDate,
   formatWorkshopHours,
   formatWorkshopMoney,
+  normalizeWorkshopLayout,
   normalizeWorkshopPeriodFilter,
   normalizeWorkshopPlateFilter,
   normalizeWorkshopStatusFilter,
   normalizeWorkshopTypeFilter,
   summarizeWorkshop,
+  withoutWorkshopLog,
   workshopPeriodStart,
+  workshopRowLabel,
   workshopRowPassesFilters
 } from "./vehicle-workshop.logic.js";
 

@@ -6,21 +6,29 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import {
+  WORKSHOP_PERIOD_LABEL,
+  WORKSHOP_PERIOD_ORDER,
   WORKSHOP_STATUS_LABEL,
+  WORKSHOP_STATUS_TONE,
   WORKSHOP_TYPE_LABEL,
+  WORKSHOP_TYPE_ORDER,
   buildWorkshopRows,
   compareWorkshopRows,
   countWorkshopFacets,
   formatWorkshopDate,
   formatWorkshopHours,
   formatWorkshopMoney,
+  normalizeWorkshopLayout,
   normalizeWorkshopPeriodFilter,
   normalizeWorkshopPlateFilter,
   normalizeWorkshopStatusFilter,
   normalizeWorkshopTypeFilter,
   summarizeWorkshop,
+  withoutWorkshopLog,
   workshopPeriodStart,
+  workshopRowLabel,
   workshopRowPassesFilters,
   workshopStatusKey,
   workshopTypeKey
@@ -155,7 +163,8 @@ ok(camiones.includes('data-vehicle-data-pane="workshop"'), "camiones: panel de T
 ok(/\{ id: "workshop", label: "Taller"/.test(camiones), "camiones: pestaña Taller en Consultar");
 ok(/canDo\(currentUser\(\), "history", "view"\)/.test(camiones), "camiones: Taller se ve con el permiso de Historial (el servidor solo envía los datos a quien lo tiene)");
 ok(/id: "workshop"[\s\S]{0,400}canDo\(undefined, "history", "export"\)/.test(camiones), "camiones: exportar Taller exige permiso de exportar Historial");
-ok(/id: "workshop"[\s\S]{0,700}itemSelector: "\.vwk-table tr\[data-workshop-id\]"/.test(camiones), "camiones: filas del Taller con id propio (no se mezclan con la selección de Flota)");
+ok(/id: "workshop"[\s\S]{0,900}itemSelector: "\.vwk-cards \[data-workshop-id\], \.vwk-table tr\[data-workshop-id\]"/.test(camiones), "camiones: filas y tarjetas del Taller con id propio (no se mezclan con la selección de Flota)");
+ok(/id: "workshop"[\s\S]{0,900}anchor: \(root\) => root\.querySelector\("\.vwk-cards"\) \|\| root\.querySelector\("\.vwk-table-wrap"\)/.test(camiones), "camiones: la barra de selección del Taller se ancla a la vista activa (tarjetas o lista)");
 ok(/<tr data-workshop-id=/.test(camiones) && !/<tr data-vehicle-id="\$\{escapeAttr\(r\.id\)\}"/.test(camiones), "camiones: cada fila del Taller lleva su propio id");
 
 const techSubmit = camiones.slice(camiones.indexOf('const technicalLogForm = document.getElementById("form-technical-log")'));
@@ -180,5 +189,109 @@ ok(/body\[data-theme="dark"\] \.vehicles-studio \.vwk-/.test(css), "estilos .vwk
 ok(/\.vehicles-studio \.simit-search input \{[^}]*border: 0 !important/.test(css), "buscador sin doble borde en SIMIT y Taller");
 ok(/body\[data-theme="dark"\] \.vehicles-studio \.simit-pill \{/.test(css), "píldoras legibles en modo oscuro");
 
+
+/* ───────── Vista (lista o tarjetas) y eliminación de novedades ───────── */
+ok(normalizeWorkshopLayout("list") === "list" && normalizeWorkshopLayout(" LIST ") === "list", "vista: lista");
+ok(normalizeWorkshopLayout("cards") === "cards" && normalizeWorkshopLayout("") === "cards" && normalizeWorkshopLayout(null) === "cards" && normalizeWorkshopLayout("grid") === "cards", "vista: lo demás es tarjetas (como Flota)");
+const base = [{ id: "a" }, { id: "b" }, { id: 7 }];
+ok(withoutWorkshopLog(base, "b").map((l) => l.id).join() === "a,7", "quita solo la novedad indicada");
+ok(withoutWorkshopLog(base, 7).length === 2 && withoutWorkshopLog(base, "7").length === 2, "el id se compara como texto");
+ok(withoutWorkshopLog(base, "zzz").length === 3 && withoutWorkshopLog(base, "zzz") !== base, "si no existe devuelve una copia igual");
+ok(base.length === 3, "no modifica la lista original");
+ok(withoutWorkshopLog(null, "a").length === 0 && withoutWorkshopLog(base, "").length === 3 && withoutWorkshopLog(base, undefined).length === 3, "entradas vacías no rompen ni borran nada");
+ok(workshopRowLabel(t2) === "Correctivo · XYZ987 · 28/11/2026" && workshopRowLabel({}) === "", "texto corto de la novedad para la confirmación");
+
+/* Renderizado real de la pestaña: se evalúa la función de camiones.js con piezas mínimas. */
+const camionesSrc = read("modules/app/camiones.js");
+const paneFnSrc = camionesSrc.slice(camionesSrc.indexOf("function vehiclesWorkshopPaneHtml("), camionesSrc.indexOf("function vehiclesHtml() {"));
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const sandbox = {
+  IC: new Proxy({}, { get: (_t, key) => `<svg data-ic="${String(key)}"></svg>` }),
+  escapeHtml: esc,
+  escapeAttr: esc,
+  emptyState: (msg) => `<div class="empty">${esc(msg)}</div>`,
+  ucTile: ({ label = "", value = "" }) => `<div class="uc-tile">${esc(label)}: ${esc(value)}</div>`,
+  renderAgActionMenu: (items) =>
+    `<details class="ag-menu">${(items || []).filter(Boolean).map((i) => (i === "sep" ? "<hr>" : `<button data-action="${esc(i.action)}" data-id="${esc(i.id)}">${esc(i.label)}</button>`)).join("")}</details>`,
+  WORKSHOP_TYPE_ORDER, WORKSHOP_TYPE_LABEL, WORKSHOP_PERIOD_ORDER, WORKSHOP_PERIOD_LABEL, WORKSHOP_STATUS_TONE,
+  formatWorkshopDate, formatWorkshopHours, formatWorkshopMoney, summarizeWorkshop
+};
+vm.createContext(sandbox);
+vm.runInContext(`${paneFnSrc}\nthis.vehiclesWorkshopPaneHtml = vehiclesWorkshopPaneHtml;`, sandbox);
+const evilRows = buildWorkshopRows([...logs, { id: "t5", date: "2026-11-29", vehicleId: "v1", plate: "ABC123", interventionType: "correctivo", description: '<img src=x onerror="alert(1)">', cost: 5, downtimeHours: 0, followUpStatus: "Pendiente" }], vehicles);
+const render = (over = {}) =>
+  sandbox.vehiclesWorkshopPaneHtml({
+    rows: evilRows,
+    filtered: evilRows,
+    visible: evilRows,
+    facets: countWorkshopFacets(evilRows),
+    summary: summarizeWorkshop(evilRows, TODAY),
+    filters: { search: "", status: "all", type: "all", period: "all", plate: "all" },
+    filtersOn: false,
+    canCreate: true,
+    canDelete: false,
+    layout: "cards",
+    moreBar: "",
+    ...over
+  });
+const count = (html, re) => (html.match(re) || []).length;
+
+const cardsHtml = render({ layout: "cards" });
+const listHtml = render({ layout: "list" });
+ok(count(cardsHtml, /<article[^>]*data-workshop-id=/g) === evilRows.length && !/<table/.test(cardsHtml), "tarjetas: una por novedad y sin tabla");
+ok(cardsHtml.includes('class="vwk-cards"') && !/vehicle-ops-cards|vehicle-fleet-list-wrap/.test(cardsHtml), "tarjetas: rejilla propia (no usa las anclas de Flota)");
+ok(count(listHtml, /<tr data-workshop-id=/g) === evilRows.length && !/vwk-cards/.test(listHtml) && count(listHtml, /<article[^>]*data-workshop-id=/g) === 0, "lista: una fila por novedad y sin tarjetas");
+ok(/data-layout="cards"[^>]*aria-pressed="true"/.test(cardsHtml) && /data-layout="list"[^>]*aria-pressed="false"/.test(cardsHtml), "selector: tarjetas activa");
+ok(/data-layout="list"[^>]*aria-pressed="true"/.test(listHtml) && /data-layout="cards"[^>]*aria-pressed="false"/.test(listHtml), "selector: lista activa");
+ok(/btn-primary" data-action="vehicles-workshop-layout" data-layout="cards"/.test(cardsHtml) && /btn-outline" data-action="vehicles-workshop-layout" data-layout="list"/.test(cardsHtml), "selector: la activa va en azul, la otra con borde (como Flota)");
+const emptyHtml = render({ rows: [], filtered: [], visible: [] });
+ok(!/vehicles-workshop-layout/.test(emptyHtml) && /Registrar novedad/.test(emptyHtml), "sin novedades no hay selector de vista");
+ok(/vehicles-workshop-layout/.test(render({ filtered: [], visible: [] })), "con filtros sin resultados el selector sigue disponible");
+
+/* Eliminar: solo con permiso, en la lista y en la tarjeta */
+ok(!/vehicles-workshop-delete/.test(cardsHtml) && !/vehicles-workshop-delete/.test(listHtml), "sin permiso no hay botón de eliminar (ni en tarjetas ni en lista)");
+const delCards = render({ layout: "cards", canDelete: true });
+const delList = render({ layout: "list", canDelete: true });
+ok(count(delCards, /data-action="vehicles-workshop-delete" data-id="[^"]+"/g) === evilRows.length, "tarjetas: «Eliminar novedad» en el menú de cada una");
+ok(count(delList, /data-action="vehicles-workshop-delete" data-id="[^"]+"/g) === evilRows.length, "lista: botón de eliminar en cada fila");
+ok(evilRows.every((r) => delCards.includes(`data-action="vehicles-workshop-delete" data-id="${r.id}"`) && delList.includes(`data-action="vehicles-workshop-delete" data-id="${r.id}"`)), "cada botón lleva el id de SU novedad");
+const t4Card = (delCards.match(/<article[^>]*data-workshop-id="t4"[\s\S]*?<\/article>/) || [""])[0];
+ok(/Camión eliminado/.test(t4Card) && !/data-action="view-vehicle"/.test(t4Card) && /vehicles-workshop-delete/.test(t4Card), "camión eliminado: no ofrece ver ficha pero sí eliminar la novedad");
+const t1Card = (delCards.match(/<article[^>]*data-workshop-id="t1"[\s\S]*?<\/article>/) || [""])[0];
+ok(count(t1Card, /data-action="view-vehicle"/g) === 2 && /Ver camión/.test(t1Card), "con camión: ver ficha (menú y botón principal)");
+const t4Row = (delList.match(/<tr data-workshop-id="t4"[\s\S]*?<\/tr>/) || [""])[0];
+ok(/Camión eliminado/.test(t4Row) && /vehicles-workshop-delete/.test(t4Row) && !/view-vehicle/.test(t4Row), "lista: camión eliminado muestra el aviso y el botón de eliminar");
+ok(!/<img src=x/.test(delCards) && !/<img src=x/.test(delList) && /&lt;img src=x/.test(delCards), "la descripción se escapa (sin HTML inyectado) en tarjetas y lista");
+ok(/<td data-label="Acciones"[^>]*><\/td>/.test(render({ layout: "list", rows: [t4], filtered: [t4], visible: [t4], canDelete: false }).replace(/Camión eliminado/g, "")) === false, "lista: la celda de acciones nunca queda rota");
+
+/* Permiso y servidor */
+ok(/canViewWorkshop =[\s\S]{0,400}canDeleteVeh/.test(camionesSrc), "camiones: Taller también lo ve quien puede eliminar en Camiones (si no, su lista llegaría vacía)");
+ok(/canDelete: canDeleteVeh/.test(camionesSrc) && /layout: workshopLayout/.test(camionesSrc), "camiones: la pestaña recibe el permiso de eliminar y la vista elegida");
+ok(/workshopLayout: normalizeWorkshopLayout\(btn\.dataset\.layout\)/.test(camionesSrc) && /vehicles-workshop-layout/.test(camionesSrc), "camiones: el botón de vista guarda la elección y repinta");
+const delBlock = camionesSrc.slice(camionesSrc.indexOf("[data-action='vehicles-workshop-delete']"), camionesSrc.indexOf("[data-action='vehicles-workshop-render-more']"));
+ok(delBlock.includes("abortUnlessCanDeleteVehicle()"), "eliminar: exige el permiso de eliminar en Camiones");
+ok(delBlock.includes("openConfirmModal(") && delBlock.includes("no se puede deshacer"), "eliminar: pide confirmación");
+ok(delBlock.includes('postPortalAuthorized("/portal/fleet/maintenance-logs/delete", { id: logId })'), "eliminar: llama al endpoint del servidor");
+ok(delBlock.indexOf("postPortalAuthorized(") < delBlock.indexOf("withoutWorkshopLog("), "eliminar: primero el servidor, después la copia local");
+ok(/write\(KEYS\.vehicleTechnicalLogs, withoutWorkshopLog\([^)]*\)[^)]*\), \{ skipSyncSchedule: true \}\)/.test(delBlock), "eliminar: actualiza la copia local sin sincronización masiva");
+ok(!/removeFromPortalListAwaitServer|writeAwaitServerDelete/.test(delBlock), "eliminar: no usa sync-key (exigiría permisos de Historial y podría reponer filas)");
+ok(delBlock.includes('userMessage("technicalDeleted")') && read("modules/core/feedback-messages.js").includes("technicalDeleted:"), "eliminar: aviso de éxito");
+
+const controller = read("apps/api/src/portal/portal.controller.ts").replace(/\r/g, "");
+const service = read("apps/api/src/portal/portal.service.ts");
+const dto = read("apps/api/src/portal/dto/delete-fleet-maintenance-log.dto.ts").replace(/\r/g, "");
+ok(/@Post\("fleet\/maintenance-logs\/delete"\)\s+deleteFleetMaintenanceLog\([\s\S]{0,120}?dto: DeleteFleetMaintenanceLogDto\)/.test(controller) && /this\.portal\.deleteFleetMaintenanceLog\(req\.user\.userId, req\.user\.role, dto\.id\)/.test(controller), "API: ruta POST /portal/fleet/maintenance-logs/delete");
+ok(/class DeleteFleetMaintenanceLogDto \{\s+@IsUUID\(\)\s+id!: string;/.test(dto), "API: el cuerpo solo trae un id UUID");
+const delMethod = service.slice(service.indexOf("async deleteFleetMaintenanceLog("), service.indexOf("private mapFuelLogDbRow("));
+ok(/if \(!this\.isAdmin\(role\)\) \{[\s\S]{0,200}canDeleteVehicleByPermission\(permissionSet\)\) throw new ForbiddenException\(\)/.test(delMethod), "API: solo administrador o permiso de eliminar en Camiones");
+ok(/DELETE FROM registros_mantenimiento_vehiculo\s+WHERE id = \$1::uuid/.test(delMethod) && delMethod.includes("PG_UUID_V4_RE.test(id)"), "API: borra por id validado");
+ok(/insertPortalAuditEventTx\([\s\S]{0,400}action: "delete"[\s\S]{0,200}moduleId: "vehicles"/.test(delMethod) && delMethod.indexOf("BEGIN") < delMethod.indexOf("DELETE FROM") && delMethod.indexOf("insertPortalAuditEventTx(") < delMethod.indexOf('"COMMIT"'), "API: el borrado y su auditoría van en una transacción");
+ok(/removed: false/.test(delMethod), "API: si ya no existe responde ok (la pantalla solo la quita)");
+ok(/canVehicleTechnicalLogsBootstrap = isClient\s+\? false\s+: canTransportHistory \|\| this\.canDeleteVehicleByPermission\(permissionSet\)/.test(service), "API: las novedades las reciben Historial/Reportería y quien puede eliminarlas; nunca los clientes");
+ok(service.includes("canVehicleTechnicalLogsBootstrap ? this.loadVehicleTechnicalLogs() : Promise.resolve([])") && !service.includes("canTransportHistoryBootstrap ? this.loadVehicleTechnicalLogs()"), "API: el arranque carga las novedades con la nueva regla");
+ok(service.includes("canTransportHistoryBootstrap ? this.loadFuelLogs()"), "API: combustible sigue limitado a Historial/Reportería");
+
+const cssSrc = read("styles/vehicles-module.css");
+ok(/\.vehicles-studio \.vwk-cards \{[^}]*display: grid/.test(cssSrc) && /\.vehicles-studio \.vwk-card \.vwk-card__desc \{[^}]*-webkit-line-clamp: 3/.test(cssSrc), "estilos: rejilla de tarjetas del Taller y descripción recortada a 3 líneas");
 
 console.log("OK vehicle-workshop: lógica, filtros, resumen y cableado");

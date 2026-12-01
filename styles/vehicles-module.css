@@ -1512,6 +1512,42 @@ body[data-theme="dark"] .vehicles-studio .simit-pill.is-on b {
   color: #fff;
 }
 
+/* Taller: selector de vista (Tarjetas / Lista) junto a «Registrar novedad». */
+.vehicles-studio .vwk-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+/* Taller · tarjetas: mismas tarjetas unificadas que Flota, con su propia rejilla (no usa .vehicle-ops-cards, que es el ancla de la barra de selección de Flota). */
+.vehicles-studio .vwk-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 21.5rem), 1fr));
+  gap: 1rem;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.vehicles-studio .vwk-cards > .vwk-card {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  justify-self: stretch;
+}
+
+.vehicles-studio .vwk-card .vwk-card__desc {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .vehicles-studio .vwk-table .vwk-cell,
   .vehicles-studio .vwk-table .vwk-news {

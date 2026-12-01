@@ -4514,6 +4514,10 @@ export class PortalService implements OnModuleInit {
     /** Clientes nunca reciben flota/historial operativo en bootstrap aunque tengan permisos de transporte. */
     const canTransportFleetBootstrap = isClient ? false : canTransportData;
     const canTransportHistoryBootstrap = isClient ? false : canTransportHistory;
+    /* Novedades de taller: las reciben quienes abren Historial/Reportería y quienes pueden eliminarlas en Camiones. */
+    const canVehicleTechnicalLogsBootstrap = isClient
+      ? false
+      : canTransportHistory || this.canDeleteVehicleByPermission(permissionSet);
     const canTransportTripsBootstrap = isClient ? false : canTransportTrips;
     const canPayrollBootstrap = isClient ? false : canPayroll;
     const canHiringBootstrap = isClient ? false : canHiring;
@@ -4548,6 +4552,7 @@ export class PortalService implements OnModuleInit {
       canSeeAllCompanies,
       canTransportFleetBootstrap,
       canTransportHistoryBootstrap,
+      canVehicleTechnicalLogsBootstrap,
       canTransportTripsBootstrap,
       canPayrollBootstrap,
       canHiringBootstrap,
@@ -4589,6 +4594,7 @@ export class PortalService implements OnModuleInit {
       canSeeAllCompanies,
       canTransportFleetBootstrap,
       canTransportHistoryBootstrap,
+      canVehicleTechnicalLogsBootstrap,
       canPayrollBootstrap,
       canHiringBootstrap,
       canSstBootstrap,
@@ -4621,7 +4627,7 @@ export class PortalService implements OnModuleInit {
       canHiringBootstrap ? this.loadContracts() : Promise.resolve([]),
       canPayrollBootstrap ? this.loadPayrollRunsForBootstrap() : Promise.resolve([]),
       canTransportHistoryBootstrap ? this.loadFuelLogs() : Promise.resolve([]),
-      canTransportHistoryBootstrap ? this.loadVehicleTechnicalLogs() : Promise.resolve([]),
+      canVehicleTechnicalLogsBootstrap ? this.loadVehicleTechnicalLogs() : Promise.resolve([]),
       canPayrollBootstrap ? this.loadHrAbsences() : Promise.resolve([]),
       canSstBootstrap ? this.loadSstCompliance() : Promise.resolve([]),
       canDocuments ? this.loadEmployeeDocuments(documentsCompanyScope) : Promise.resolve([]),
@@ -13641,6 +13647,64 @@ export class PortalService implements OnModuleInit {
       });
       await client.query("COMMIT");
       return saved;
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Baja de una novedad de taller (Camiones › Taller). La hace el administrador o quien tenga el permiso de
+   * eliminar en Camiones (`transport_vehicles_delete` o gestión completa de Camiones), igual que «Eliminar
+   * camión». El borrado y su rastro en la bitácora del portal van en una sola transacción.
+   * Si la novedad ya no existe (otra persona la eliminó) responde ok con `removed: false` para que la
+   * pantalla simplemente la quite de su lista.
+   */
+  async deleteFleetMaintenanceLog(userId: string, role: JwtRole, logId: string) {
+    if (!this.isAdmin(role)) {
+      const permissionSet = await this.resolveEffectivePermissionSet(userId, role);
+      if (!this.canDeleteVehicleByPermission(permissionSet)) throw new ForbiddenException();
+    }
+    const id = String(logId || "").trim();
+    if (!id || !PG_UUID_V4_RE.test(id)) throw new BadRequestException("ID de novedad invalido");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const del = await client.query<{
+        placa_vehiculo: string | null;
+        tipo_intervencion: string | null;
+        fecha_txt: string | null;
+      }>(
+        `DELETE FROM registros_mantenimiento_vehiculo
+          WHERE id = $1::uuid
+        RETURNING placa_vehiculo, tipo_intervencion, to_char(fecha, 'DD/MM/YYYY') AS fecha_txt`,
+        [id]
+      );
+      const row = del.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        return { ok: true, id, removed: false };
+      }
+      const plate = String(row.placa_vehiculo || "").trim().toUpperCase();
+      const kindLabels: Record<string, string> = {
+        preventivo: "Preventivo",
+        correctivo: "Correctivo",
+        falla: "Falla técnica"
+      };
+      const kind = kindLabels[String(row.tipo_intervencion || "").trim().toLowerCase()] || "";
+      const when = String(row.fecha_txt || "").trim();
+      await insertPortalAuditEventTx(client, await this.portalAuditActor(userId), {
+        action: "delete",
+        moduleId: "vehicles",
+        moduleLabel: "Camiones",
+        entityId: id,
+        entityLabel: plate || "Novedad de taller",
+        summary: ["Eliminación de novedad de taller", kind, when].filter(Boolean).join(" · ")
+      });
+      await client.query("COMMIT");
+      return { ok: true, id, removed: true };
     } catch (e) {
       await client.query("ROLLBACK");
       throw e;

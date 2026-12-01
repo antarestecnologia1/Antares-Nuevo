@@ -99,6 +99,28 @@ export function normalizeWorkshopPeriodFilter(raw) {
   return WORKSHOP_PERIOD_FILTERS.has(value) ? value : "all";
 }
 
+/** Vista de la pestaña Taller: «cards» (tarjetas, igual que Flota) o «list» (tabla). Lo desconocido es tarjetas. */
+export function normalizeWorkshopLayout(raw) {
+  return String(raw || "").trim().toLowerCase() === "list" ? "list" : "cards";
+}
+
+/**
+ * Lista de novedades sin la que tiene ese id (no modifica la original). Sirve para quitar de la vista local
+ * una novedad ya eliminada en el servidor sin tocar las demás.
+ * @returns {Array<object>}
+ */
+export function withoutWorkshopLog(logs, id) {
+  const target = String(id ?? "").trim();
+  const list = Array.isArray(logs) ? logs : [];
+  if (!target) return list.slice();
+  return list.filter((log) => String(log?.id ?? "") !== target);
+}
+
+/** Texto corto de una novedad para confirmaciones y avisos: «Preventivo · ABC123 · 20/11/2026». */
+export function workshopRowLabel(row) {
+  return [row?.typeLabel, row?.plate, row?.date ? formatWorkshopDate(row.date) : ""].filter(Boolean).join(" · ");
+}
+
 /** «all» o la placa en mayúsculas y sin separadores («abc-123» → «ABC123»). */
 export function normalizeWorkshopPlateFilter(raw) {
   const text = String(raw ?? "").trim();

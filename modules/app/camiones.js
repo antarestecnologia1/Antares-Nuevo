@@ -645,8 +645,9 @@ const WORKSHOP_EXPORT_COLUMNS = [
     allowed: () => typeof canDo !== "function" || canDo(undefined, "history", "export"),
     deniedMessage: "No tiene permiso para exportar los registros de taller.",
     audit: { module: "vehicles", label: "Taller" },
-    anchor: (root) => root.querySelector(".vwk-table-wrap") || null,
-    itemSelector: ".vwk-table tr[data-workshop-id]",
+    /* Lista o tarjetas: la barra de selección se ancla a la vista que esté activa (ninguna reutiliza las clases de Flota). */
+    anchor: (root) => root.querySelector(".vwk-cards") || root.querySelector(".vwk-table-wrap") || null,
+    itemSelector: ".vwk-cards [data-workshop-id], .vwk-table tr[data-workshop-id]",
     idOf: (el) => String(el.dataset.workshopId || ""),
     records: () => vehiclesWorkshopExportSnapshot,
     recordId: (r) => String(r.id || ""),
@@ -655,10 +656,11 @@ const WORKSHOP_EXPORT_COLUMNS = [
 })();
 
 /**
- * Pestaña «Taller» de Camiones › Consultar: resumen, filtros y tabla con las novedades de mantenimiento.
+ * Pestaña «Taller» de Camiones › Consultar: resumen, filtros y las novedades de mantenimiento en tarjetas o en lista.
  * Usa el estilo de KPIs, buscador y píldoras de la pestaña SIMIT (.simit-*) para que ambas se vean iguales.
+ * `canDelete`: quien puede eliminar en Camiones ve «Eliminar novedad» (en la lista, un botón; en la tarjeta, el menú ⋯).
  */
-function vehiclesWorkshopPaneHtml({ rows, filtered, visible, facets, summary, filters, filtersOn, canCreate, moreBar }) {
+function vehiclesWorkshopPaneHtml({ rows, filtered, visible, facets, summary, filters, filtersOn, canCreate, canDelete = false, layout = "cards", moreBar }) {
   const svg = (d) =>
     `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICO = {
@@ -709,9 +711,18 @@ function vehiclesWorkshopPaneHtml({ rows, filtered, visible, facets, summary, fi
       ${select("period", "Periodo", filters.period, periodOptions)}
       ${select("plate", "Camión", filters.plate, plateOptions)}
     </div>`;
+  const layoutToggle = rows.length
+    ? `<div class="transport-ops-layout vwk-layout" role="group" aria-label="Vista del taller">
+        <button type="button" class="btn btn-sm ${layout === "cards" ? "btn-primary" : "btn-outline"}" data-action="vehicles-workshop-layout" data-layout="cards" aria-pressed="${layout === "cards" ? "true" : "false"}">Tarjetas</button>
+        <button type="button" class="btn btn-sm ${layout === "list" ? "btn-primary" : "btn-outline"}" data-action="vehicles-workshop-layout" data-layout="list" aria-pressed="${layout === "list" ? "true" : "false"}">Lista</button>
+      </div>`
+    : "";
   const head = `<div class="vwk-head">
       <p class="vwk-head__note muted">Novedades de mantenimiento registradas en Registrar › Taller.</p>
-      ${canCreate ? `<button type="button" class="btn btn-sm btn-primary" data-action="vehicles-workshop-new">${IC.plus || ""} Registrar novedad</button>` : ""}
+      <div class="vwk-head__actions">
+        ${layoutToggle}
+        ${canCreate ? `<button type="button" class="btn btn-sm btn-primary" data-action="vehicles-workshop-new">${IC.plus || ""} Registrar novedad</button>` : ""}
+      </div>
     </div>`;
   if (!rows.length) {
     const hint = canCreate
@@ -731,16 +742,20 @@ function vehiclesWorkshopPaneHtml({ rows, filtered, visible, facets, summary, fi
       const plate = r.plate || "—";
       const hoursLine = r.downtimeHours > 0 ? `${formatWorkshopHours(r.downtimeHours)} fuera de servicio` : formatWorkshopHours(0);
       const tone = WORKSHOP_STATUS_TONE[r.statusKey] || "neutral";
+      const gone = r.vehicleId ? "" : `<span class="muted">Camión eliminado</span>`;
       const viewBtn = r.vehicleId
-        ? `<div class="toolbar"><button type="button" class="btn btn-sm btn-outline" data-action="view-vehicle" data-id="${escapeAttr(r.vehicleId)}" title="Ver ficha del camión" aria-label="Ver ficha del camión ${escapeAttr(plate)}">${IC.eye}</button></div>`
-        : `<span class="muted">Camión eliminado</span>`;
+        ? `<button type="button" class="btn btn-sm btn-outline" data-action="view-vehicle" data-id="${escapeAttr(r.vehicleId)}" title="Ver ficha del camión" aria-label="Ver ficha del camión ${escapeAttr(plate)}">${IC.eye}</button>`
+        : "";
+      const deleteBtn = canDelete
+        ? `<button type="button" class="btn btn-sm btn-reject" data-action="vehicles-workshop-delete" data-id="${escapeAttr(r.id)}" title="Eliminar novedad" aria-label="Eliminar novedad ${escapeAttr(`${plate} ${formatWorkshopDate(r.date)}`)}">${IC.trash}</button>`
+        : "";
       return `<tr data-workshop-id="${escapeAttr(r.id)}" aria-label="${escapeAttr(`${plate} ${formatWorkshopDate(r.date)}`)}">
         <td data-label="Camión"><strong class="vehicle-fleet-list-plate">${escapeHtml(plate)}</strong>${r.vehicleLabel ? `<div class="muted vehicle-fleet-list-sub">${escapeHtml(r.vehicleLabel)}</div>` : ""}</td>
         <td data-label="Fecha"><span class="vwk-cell"><strong>${escapeHtml(formatWorkshopDate(r.date))}</strong>${r.registeredBy ? `<small class="muted" title="Registrado por ${escapeAttr(r.registeredBy)}">${escapeHtml(r.registeredBy)}</small>` : ""}</span></td>
         <td data-label="Novedad"><div class="vwk-news"><span class="vwk-type vwk-type--${escapeAttr(r.typeKey)}"><i aria-hidden="true"></i>${escapeHtml(r.typeLabel)}</span><span class="vwk-desc">${escapeHtml(r.description || "—")}</span></div></td>
         <td data-label="Estado"><span class="ag-status ag-status--${escapeAttr(tone)}"><span class="ag-status__dot" aria-hidden="true"></span>${escapeHtml(r.statusLabel)}</span></td>
         <td data-label="Costo"><span class="vwk-cell"><strong class="vwk-money">${escapeHtml(formatWorkshopMoney(r.cost))}</strong><small class="muted">${escapeHtml(hoursLine)}</small></span></td>
-        <td data-label="Acciones" class="vehicle-fleet-list-actions">${viewBtn}</td>
+        <td data-label="Acciones" class="vehicle-fleet-list-actions">${gone || viewBtn || deleteBtn ? `<div class="toolbar">${gone}${viewBtn}${deleteBtn}</div>` : ""}</td>
       </tr>`;
     })
     .join("");
@@ -750,7 +765,50 @@ function vehiclesWorkshopPaneHtml({ rows, filtered, visible, facets, summary, fi
     </tr></thead>
     <tbody>${tableRows}</tbody>
   </table></div>`;
-  return `<div class="simit-pane vwk-pane">${head}${kpis}${filterBar}${matchLine}${table}${moreBar}</div>`;
+  /* Tarjetas: mismo diseño que las de Flota (tarjeta unificada) con su propia rejilla `.vwk-cards`. */
+  const cardTone = { pending: "no-disponible", progress: "ocupado", done: "disponible" };
+  const cardRows = visible
+    .map((r) => {
+      const plate = r.plate || "—";
+      const tone = WORKSHOP_STATUS_TONE[r.statusKey] || "neutral";
+      const typeTone = r.typeKey === "falla" ? "alert" : r.typeKey === "correctivo" ? "warn" : "";
+      const menuHtml = renderAgActionMenu([
+        r.vehicleId ? { action: "view-vehicle", id: r.vehicleId, icon: IC.eye, label: "Ver camión", title: "Ver ficha técnica del camión" } : null,
+        canDelete && r.vehicleId ? "sep" : null,
+        canDelete ? { action: "vehicles-workshop-delete", id: r.id, icon: IC.trash, label: "Eliminar novedad", tone: "danger", title: "Eliminar esta novedad de taller" } : null
+      ]);
+      const chips = [
+        r.registeredBy ? `<span class="ag-check ag-check--neutral" title="Registrado por ${escapeAttr(r.registeredBy)}">${IC.user}<span>${escapeHtml(r.registeredBy)}</span></span>` : "",
+        r.vehicleId ? "" : `<span class="ag-check ag-check--warn" title="El camión ya no está en la flota">${IC.alertTriangle}<span>Camión eliminado</span></span>`
+      ].join("");
+      return `<article class="trip-ops-card portal-ops-card trip-ops-card--vehicle trip-ops-card--vehicle-${escapeAttr(cardTone[r.statusKey] || "no-disponible")} vwk-card" data-workshop-id="${escapeAttr(r.id)}" aria-label="${escapeAttr(`${plate} ${formatWorkshopDate(r.date)}`)}">
+        <header class="ag-pass__head">
+          <span class="ag-avatar ag-avatar--lg uc-vehicle-ico" aria-hidden="true">${ICO.wrench}</span>
+          <div class="ag-pass__who">
+            <h4 aria-level="3" class="ag-pass__name trip-ops-card-title vehicle-plate-title" title="${escapeAttr(r.vehicleLabel || plate)}">${escapeHtml(plate)}</h4>
+            <p class="ag-pass__meta" title="${escapeAttr(r.vehicleLabel || "Camión sin ficha")}">${escapeHtml(r.vehicleLabel || "Camión sin ficha")}</p>
+            <span class="ag-status ag-status--${escapeAttr(tone)}"><span class="ag-status__dot" aria-hidden="true"></span>${escapeHtml(r.statusLabel)}</span>
+          </div>
+          ${menuHtml}
+        </header>
+        <p class="vwk-card__desc" title="${escapeAttr(r.description || "")}">${escapeHtml(r.description || "Sin descripción")}</p>
+        <div class="uc-tiles">
+          ${ucTile({ icon: IC.calendar, label: "Fecha", value: formatWorkshopDate(r.date) })}
+          ${ucTile({ icon: ICO.wrench, label: "Tipo", value: r.typeLabel, tone: typeTone })}
+          ${ucTile({ icon: ICO.money, label: "Costo", value: formatWorkshopMoney(r.cost) })}
+          ${ucTile({ icon: ICO.clock, label: "Fuera de servicio", value: formatWorkshopHours(r.downtimeHours) })}
+        </div>
+        ${chips ? `<div class="ag-pass__checks">${chips}</div>` : ""}
+        ${r.vehicleId ? `<footer class="ag-pass__foot">
+          <div class="ag-pass__actions">
+            <button type="button" class="ag-btn ag-btn--primary" data-action="view-vehicle" data-id="${escapeAttr(r.vehicleId)}" title="Ver ficha técnica del camión"><span>Ver camión</span></button>
+          </div>
+        </footer>` : ""}
+      </article>`;
+    })
+    .join("");
+  const cards = `<div class="vwk-cards">${cardRows}</div>`;
+  return `<div class="simit-pane vwk-pane">${head}${kpis}${filterBar}${matchLine}${layout === "list" ? table : cards}${moreBar}</div>`;
 }
 
 function vehiclesHtml() {
@@ -771,6 +829,7 @@ function vehiclesHtml() {
   const workshopType = typeof buildWorkshopRows === "function" ? normalizeWorkshopTypeFilter(vehiclesUi.workshopType) : "all";
   const workshopPeriod = typeof buildWorkshopRows === "function" ? normalizeWorkshopPeriodFilter(vehiclesUi.workshopPeriod) : "all";
   const workshopPlate = typeof buildWorkshopRows === "function" ? normalizeWorkshopPlateFilter(vehiclesUi.workshopPlate) : "all";
+  const workshopLayout = typeof normalizeWorkshopLayout === "function" ? normalizeWorkshopLayout(vehiclesUi.workshopLayout) : "cards";
   const vehicleRenderWindowSize = Number(window.RENDER_WINDOW_SIZE) || 30;
   const vehicleRenderLimit = Number(state.vehiclesRenderLimit) || vehicleRenderWindowSize;
   let filteredVehicles = vehicles;
@@ -783,10 +842,14 @@ function vehiclesHtml() {
   const canFuelLogs = hasPermission(currentUser(), PERMISSIONS.TRANSPORT_HISTORY);
   const canTechnicalLogs = canFuelLogs;
   const technicalLogs = readVehicleTechnicalLogs();
-  /* Consultar › Taller: lo ve quien puede abrir Historial o Reportería (el servidor solo envía las novedades a ellos). */
+  /* Consultar › Taller: lo ve quien puede abrir Historial o Reportería y quien puede eliminar novedades en Camiones
+     (el servidor solo envía las novedades a ellos). */
   const canViewWorkshop =
     typeof buildWorkshopRows === "function" &&
-    (typeof canDo !== "function" || canDo(currentUser(), "history", "view") || canDo(currentUser(), "reports", "view"));
+    (canDeleteVeh ||
+      typeof canDo !== "function" ||
+      canDo(currentUser(), "history", "view") ||
+      canDo(currentUser(), "reports", "view"));
   const vehicleOperateTabs = [];
   if (canCreateVeh) vehicleOperateTabs.push({ id: "create", label: "Registrar vehículo" });
   if (canFuelLogs) vehicleOperateTabs.push({ id: "fuel", label: "Combustible", count: readFuelLogs().length });
@@ -828,7 +891,8 @@ function vehiclesHtml() {
     workshopStatus,
     workshopType,
     workshopPeriod,
-    workshopPlate
+    workshopPlate,
+    workshopLayout
   };
   const activeTrips = getActiveTrips();
   const activeTripsByVehicleId = new Map();
@@ -1282,6 +1346,8 @@ function vehiclesHtml() {
           filters: workshopFilters,
           filtersOn: workshopFiltersOn,
           canCreate: canTechnicalLogs && vehicles.length > 0,
+          canDelete: canDeleteVeh,
+          layout: workshopLayout,
           moreBar: workshopMoreBar
         })
       )}
@@ -1549,6 +1615,48 @@ function vehiclesHtml() {
         };
         state.vehiclesWorkshopRenderLimit = workshopStep();
         renderPortalView();
+      });
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-layout']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.vehiclesUi = { ...(state.vehiclesUi || {}), workshopLayout: normalizeWorkshopLayout(btn.dataset.layout) };
+        state.vehiclesWorkshopRenderLimit = workshopStep();
+        renderPortalView();
+      });
+    });
+
+    nodes.viewRoot.querySelectorAll("[data-action='vehicles-workshop-delete']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        /* Mismo permiso que «Eliminar camión»; el servidor lo vuelve a validar. */
+        if (abortUnlessCanDeleteVehicle()) return;
+        const logId = String(btn.dataset.id || "");
+        if (!logId) return;
+        const row = buildWorkshopRows(readVehicleTechnicalLogs(), read(KEYS.vehicles, [])).find((item) => item.id === logId);
+        const what = row ? workshopRowLabel(row) : "";
+        openConfirmModal({
+          title: "Eliminar novedad de taller",
+          message: `Se eliminará ${what ? `la novedad «${what}»` : "la novedad"} del registro de taller. Esta acción no se puede deshacer.`,
+          confirmText: "Eliminar novedad",
+          onConfirm: async () => {
+            try {
+              await postPortalAuthorized("/portal/fleet/maintenance-logs/delete", { id: logId });
+            } catch (err) {
+              notify(
+                err?.status === 403
+                  ? userMessage("vehiclesManageForbidden")
+                  : String(err?.message || "No fue posible eliminar la novedad en el servidor."),
+                "error"
+              );
+              return;
+            }
+            /* El servidor ya la eliminó (y dejó su rastro en el Historial). Solo se quita de la copia local: sin
+               sincronización masiva, que exigiría permisos de Historial y podría reponer filas de otra sesión. */
+            write(KEYS.vehicleTechnicalLogs, withoutWorkshopLog(readVehicleTechnicalLogs(), logId), { skipSyncSchedule: true });
+            notify(userMessage("technicalDeleted"), "success");
+            renderPortalView();
+          }
+        });
       });
     });
 
